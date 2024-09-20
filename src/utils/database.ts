@@ -11,6 +11,7 @@ export class DatabaseManager {
   }
 
   private initDatabase() {
+    // 保留原有的表结构，但添加 lastUpdated 字段
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS pairs (
         id TEXT PRIMARY KEY,
@@ -35,9 +36,8 @@ export class DatabaseManager {
 
     // 添加索引以优化查询性能
     this.db.exec(`
-      CREATE INDEX IF NOT EXISTS idx_dex ON pairs(dex);
-      CREATE INDEX IF NOT EXISTS idx_liquidity ON pairs(liquidity);
-      CREATE INDEX IF NOT EXISTS idx_volume24h ON pairs(volume24h);
+      CREATE INDEX IF NOT EXISTS idx_tokens ON pairs(tokenA_address, tokenB_address);
+      CREATE INDEX IF NOT EXISTS idx_lastUpdated ON pairs(lastUpdated);
     `);
   }
 
@@ -91,6 +91,14 @@ export class DatabaseManager {
   getAllPairs(): PairInfo[] {
     const stmt = this.db.prepare('SELECT * FROM pairs');
     return stmt.all().map(this.rowToPairInfo);
+  }
+  
+  getAllPairsWithinTimeWindow(minutes: number): PairInfo[] {
+    const stmt = this.db.prepare(`
+      SELECT * FROM pairs
+      WHERE lastUpdated > datetime('now', '-' || ? || ' minutes')
+    `);
+    return stmt.all(minutes).map(this.rowToPairInfo);
   }
 
   // 数据清理功能

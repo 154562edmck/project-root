@@ -25,6 +25,12 @@ interface Config {
     refillRate: number;
   };
   dataRetentionDays: number;
+
+  arbitrageDetection: {
+    timeWindowMinutes: number;
+    priceDiffThresholdPercent: number;
+    topOpportunitiesCount: number;
+  };
 }
 
 // 创建并导出配置对象
@@ -47,6 +53,11 @@ export const config: Config = {
     refillRate: parseInt(process.env.ORCA_RATE_LIMIT_REFILL_RATE || '1', 10),
   },
   dataRetentionDays: parseInt(process.env.DATA_RETENTION_DAYS || '30', 10),
+    arbitrageDetection: {
+    timeWindowMinutes: parseInt(process.env.ARBITRAGE_TIME_WINDOW_MINUTES || '5', 10),
+    priceDiffThresholdPercent: parseFloat(process.env.ARBITRAGE_PRICE_DIFF_THRESHOLD || '0.5'),
+    topOpportunitiesCount: parseInt(process.env.ARBITRAGE_TOP_OPPORTUNITIES_COUNT || '10', 10),
+  },
 };
 
 // 配置验证函数
@@ -65,6 +76,15 @@ function validateConfig(config: Config) {
   }
   if (!['error', 'warn', 'info', 'debug'].includes(config.logLevel)) {
     throw new Error('无效的 LOG_LEVEL');
+  }
+  if (config.arbitrageDetection.timeWindowMinutes < 1) {
+    throw new Error('ARBITRAGE_TIME_WINDOW_MINUTES 必须大于等于 1');
+  }
+  if (config.arbitrageDetection.priceDiffThresholdPercent <= 0) {
+    throw new Error('ARBITRAGE_PRICE_DIFF_THRESHOLD 必须大于 0');
+  }
+  if (config.arbitrageDetection.topOpportunitiesCount < 1) {
+    throw new Error('ARBITRAGE_TOP_OPPORTUNITIES_COUNT 必须大于等于 1');
   }
 }
 

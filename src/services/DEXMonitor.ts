@@ -5,6 +5,7 @@ import { getRaydiumPairs, getOrcaPairs } from './pairFetchers';
 import logger from '../utils/logger';
 import { config } from '../config/config';
 import Monitor from '../utils/monitor';
+import { ArbitrageDetector, ArbitrageOpportunity } from './arbitrageDetector';
 
 export class DEXMonitor extends EventEmitter {
   private dataManager: DatabaseManager;
@@ -67,7 +68,7 @@ export class DEXMonitor extends EventEmitter {
     }
   }
 
-  private async updatePairs() {
+  async updatePairs() {
     try {
       logger.info('开始更新交易对...');
       const [raydiumPairs, orcaPairs] = await Promise.all([
@@ -118,11 +119,41 @@ export class DEXMonitor extends EventEmitter {
       this.monitor.updateLastUpdateTime();
 
       logger.info(`新增 ${newPairs.length} 个交易对，更新 ${updatedPairs.length} 个交易对`);
+
+      // 检测套利机会
+      const recentPairs = this.dataManager.getAllPairsWithinTimeWindow(5); // 获取最近5分钟内更新的交易对
+      const arbitrageOpportunities = ArbitrageDetector.detectArbitragePairs(recentPairs);
+
+      this.logArbitrageOpportunities(arbitrageOpportunities);
+
       logger.info('完成更新交易对');
     } catch (error) {
       logger.error('更新交易对时出错:', error);
       this.emit('error', error);
     }
+  }
+
+  private formatPrice(price: number): string {
+    return price.toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 10
+    });
+  }
+  
+  private logArbitrageOpportunities(opportunities: ArbitrageOpportunity[]) {
+    // ...
+  
+    opportunities.forEach((opp, index) => {
+      logger.info(`
+        机会 #${index + 1}:
+        代币对: ${opp.pairA.tokenA.symbol}(${opp.pairA.tokenA.address})/${opp.pairA.tokenB.symbol}(${opp.pairA.tokenB.address})
+        DEX A: ${opp.pairA.dex} ${opp.pairA.type}, (${opp.pairA.poolAddress})
+        价格: ${this.formatPrice(opp.pairA.price)}, 流动性: ${opp.pairA.liquidity.toFixed(2)}, 24h交易量: ${opp.pairA.volume24h.toFixed(2)}
+        DEX B: ${opp.pairB.dex} ${opp.pairB.type}, (${opp.pairB.poolAddress})
+        价格: ${this.formatPrice(opp.pairB.price)}, 流动性: ${opp.pairB.liquidity.toFixed(2)}, 24h交易量: ${opp.pairB.volume24h.toFixed(2)}
+        价差百分比: ${opp.priceDiffPercentage.toFixed(2)}%
+      `);
+    });
   }
 
   private scheduleDataCleaning() {
