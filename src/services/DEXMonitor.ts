@@ -7,6 +7,7 @@ import { config } from '../config/config';
 import Monitor from '../utils/monitor';
 import { ArbitrageDetector, ArbitrageOpportunity } from './arbitrageDetector';
 
+
 export class DEXMonitor extends EventEmitter {
   private dataManager: DatabaseManager;
   private interval: NodeJS.Timeout | null = null;
@@ -122,11 +123,13 @@ export class DEXMonitor extends EventEmitter {
 
       // 检测套利机会
       const recentPairs = this.dataManager.getAllPairsWithinTimeWindow(5); // 获取最近5分钟内更新的交易对
-      const arbitrageOpportunities = ArbitrageDetector.detectArbitragePairs(recentPairs);
+      const { twoStepCount, triangularCount } = ArbitrageDetector.detectArbitrage(recentPairs);
 
-      this.logArbitrageOpportunities(arbitrageOpportunities);
+      // 在终端输出简单的日志信息
+      logger.info(`检测到 ${twoStepCount} 个两步套利机会和 ${triangularCount} 个三角套利机会`);
+      logger.info('套利机会详情已记录到日志文件中');
 
-      logger.info('完成更新交易对');
+      logger.info('完成更新交易对和套利检测');
     } catch (error) {
       logger.error('更新交易对时出错:', error);
       this.emit('error', error);
@@ -137,22 +140,6 @@ export class DEXMonitor extends EventEmitter {
     return price.toLocaleString('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 10
-    });
-  }
-  
-  private logArbitrageOpportunities(opportunities: ArbitrageOpportunity[]) {
-    // ...
-  
-    opportunities.forEach((opp, index) => {
-      logger.info(`
-        机会 #${index + 1}:
-        代币对: ${opp.pairA.tokenA.symbol}(${opp.pairA.tokenA.address})/${opp.pairA.tokenB.symbol}(${opp.pairA.tokenB.address})
-        DEX A: ${opp.pairA.dex} ${opp.pairA.type}, (${opp.pairA.poolAddress})
-        价格: ${this.formatPrice(opp.pairA.price)}, 流动性: ${opp.pairA.liquidity.toFixed(2)}, 24h交易量: ${opp.pairA.volume24h.toFixed(2)}
-        DEX B: ${opp.pairB.dex} ${opp.pairB.type}, (${opp.pairB.poolAddress})
-        价格: ${this.formatPrice(opp.pairB.price)}, 流动性: ${opp.pairB.liquidity.toFixed(2)}, 24h交易量: ${opp.pairB.volume24h.toFixed(2)}
-        价差百分比: ${opp.priceDiffPercentage.toFixed(2)}%
-      `);
     });
   }
 
