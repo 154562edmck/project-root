@@ -16,8 +16,7 @@ function toDecimal(value: number): Decimal {
 
 export class ArbitrageDetector {
   private static PRICE_DIFF_THRESHOLD = config.arbitrageDetection.priceDiffThresholdPercent;
-  private static MAX_SEARCH_TIME = 55000; // 55 seconds, leaving 5 seconds for other operations
-
+  private static MAX_SEARCH_TIME = 55000; // 55秒，留出5秒进行其他操作
   static detectArbitrage(pairs: PairInfo[]): { 
     twoStep: ArbitrageOpportunity[], 
     triangular: ArbitrageOpportunity[],
