@@ -1,0 +1,45 @@
+project-root/
+├── src/
+│   ├── config/
+│   │   └── config.ts                 # 项目配置文件,包含所有环境变量和配置项
+│   │
+│   ├── interfaces/
+│   │   └── DEX.ts                    # DEX 接口定义,定义了交易所需要实现的方法
+│   │
+│   ├── models/
+│   │   └── PairInfo.ts               # 交易对数据模型定义
+│   │
+│   ├── services/
+│   │   ├── DEXMonitor.ts             # DEX 监控主服务,负责协调各组件工作
+│   │   ├── arbitrageDetector.ts      # 套利检测服务,用于发现套利机会
+│   │   ├── pairFetchers.ts           # 从各 DEX 获取交易对数据的服务
+│   │   └── __tests__/
+│   │       └── DEXMonitor.test.ts    # DEX 监控服务的单元测试
+│   │
+│   ├── utils/
+│   │   ├── database.ts               # 数据库管理工具
+│   │   ├── logger.ts                 # 日志工具
+│   │   ├── monitor.ts                # 系统监控工具
+│   │   ├── rateLimiter.ts            # API 访问限流工具
+│   │   ├── retry.ts                  # 请求重试工具
+│   │   ├── validators.ts             # 数据验证工具
+│   │   ├── dexFactory.ts             # DEX 实例工厂
+│   │   └── tests/
+│   │       └── database.test.ts      # 数据库工具测试
+│   │
+│   ├── index.ts                      # 应用程序入口文件
+│   └── indextest.ts                  # 测试用入口文件
+│
+├── logs/                             # 日志文件目录
+│   ├── error.log                     # 错误日志
+│   └── combined.log                  # 综合日志
+│
+├── .env                              # 开发环境配置文件
+├── .env.production                   # 生产环境配置文件
+├── .eslintrc.js                      # ESLint 配置
+├── .gitignore                        # Git 忽略文件配置
+├── .prettierrc                       # Prettier 代码格式化配置
+├── jest.config.js                    # Jest 测试框架配置
+├── package.json                      # 项目依赖和脚本配置
+├── tsconfig.json                     # TypeScript 配置
+└── README.md                         # 项目说明文档

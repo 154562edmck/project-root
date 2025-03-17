@@ -3,6 +3,7 @@ import { config } from '../config/config';
 import fs from 'fs';
 import path from 'path';
 import Decimal from 'decimal.js';
+import logger from '../utils/logger';
 
 export interface ArbitrageOpportunity {
   type: 'TwoStep' | 'Triangular';
@@ -15,36 +16,60 @@ function toDecimal(value: number): Decimal {
 }
 
 export class ArbitrageDetector {
-  private static PRICE_DIFF_THRESHOLD = config.arbitrageDetection.priceDiffThresholdPercent;
-  private static MAX_SEARCH_TIME = 55000; // 55秒，留出5秒进行其他操作
+  private static readonly PRICE_DIFF_THRESHOLD = config.arbitrageDetection.priceDiffThresholdPercent;
+  private static readonly MIN_VOLUME = 1000; // 最小24小时交易量
+  private static readonly MIN_LIQUIDITY = 10000; // 最小流动性
+  private static readonly MAX_SEARCH_TIME = 55000; // 55秒
+  private static readonly MIN_PROFIT_THRESHOLD = 1.5; // 最小套利收益率(1.5%)
+
+  // 修改检测方法，添加筛选条件
   static detectArbitrage(pairs: PairInfo[]): { 
-    twoStep: ArbitrageOpportunity[], 
-    triangular: ArbitrageOpportunity[],
-    twoStepCount: number,
-    triangularCount: number
+    twoStepCount: number; 
+    triangularCount: number;
+    opportunities: ArbitrageOpportunity[] 
   } {
-    const startTime = Date.now();
+    // 首先筛选有效的交易对
+    const validPairs = pairs.filter(pair => {
+      const isValid = 
+        pair.volume24h >= this.MIN_VOLUME && // 确保有交易量
+        pair.liquidity >= this.MIN_LIQUIDITY; // 确保有足够流动性
+      
+      if (!isValid) {
+        logger.debug(`排除交易对 ${pair.dex} ${pair.tokenA.symbol}/${pair.tokenB.symbol}: 交易量=${pair.volume24h}, 流动性=${pair.liquidity}`);
+      }
+      
+      return isValid;
+    });
 
-    // Two-step arbitrage
-    const twoStepOpportunities = this.detectTwoStepArbitrage(pairs);
+    logger.info(`筛选后的有效交易对: ${validPairs.length}/${pairs.length}`);
 
-    // Triangular arbitrage
-    const triangularOpportunities = this.detectTriangularArbitrage(pairs);
+    // 使用筛选后的交易对进行套利检测
+    const twoStepOpportunities = this.detectTwoStepArbitrage(validPairs);
+    const triangularOpportunities = this.detectTriangularArbitrage(validPairs);
 
-    // Sort and slice top 10 for each type
-    const topTwoStep = this.getTop10(twoStepOpportunities);
-    const topTriangular = this.getTop10(triangularOpportunities);
+    // 筛选有效套利机会并排序
+    const filteredTwoStep = this.filterAndSortOpportunities(twoStepOpportunities);
+    const filteredTriangular = this.filterAndSortOpportunities(triangularOpportunities);
 
-    // Log opportunities to separate files
-    this.logOpportunitiesToFile(topTwoStep, 'two_step_arbitrage.log');
-    this.logOpportunitiesToFile(topTriangular, 'triangular_arbitrage.log');
+    // 记录套利机会到日志文件
+    if (filteredTwoStep.length > 0) {
+      this.logOpportunitiesToFile(filteredTwoStep, 'two_step_arbitrage.log');
+    }
+    if (filteredTriangular.length > 0) {
+      this.logOpportunitiesToFile(filteredTriangular, 'triangular_arbitrage.log');
+    }
 
-    return { 
-      twoStep: topTwoStep, 
-      triangular: topTriangular,
-      twoStepCount: twoStepOpportunities.length,
-      triangularCount: triangularOpportunities.length
+    return {
+      twoStepCount: filteredTwoStep.length,
+      triangularCount: filteredTriangular.length,
+      opportunities: [...filteredTwoStep, ...filteredTriangular]
     };
+  }
+
+  private static filterAndSortOpportunities(opportunities: ArbitrageOpportunity[]): ArbitrageOpportunity[] {
+    return opportunities
+      .filter(opp => opp.priceDiffPercentage >= this.MIN_PROFIT_THRESHOLD)
+      .sort((a, b) => b.priceDiffPercentage - a.priceDiffPercentage);
   }
 
   private static getTop10(opportunities: ArbitrageOpportunity[]): ArbitrageOpportunity[] {
@@ -195,18 +220,8 @@ export class ArbitrageDetector {
       logContent += `  价差百分比: ${opp.priceDiffPercentage.toFixed(2)}%\n\n`;
     });
   
-    // 读取现有内容
-    let existingContent = '';
-    if (fs.existsSync(logFile)) {
-      existingContent = fs.readFileSync(logFile, 'utf8');
-    }
-  
-    // 只保留最后一次的日志记录
-    const logs = existingContent.split('\n\n套利机会').slice(-1);
+    fs.writeFileSync(logFile, logContent);
     
-    // 合并新内容
-    const finalContent = logContent + (logs.length > 0 ? '\n\n套利机会' + logs[0] : '');
-  
-    fs.writeFileSync(logFile, finalContent);
+    logger.info(`已记录 ${opportunities.length} 个套利机会到 ${filename}`);
   }
 }
