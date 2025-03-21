@@ -39,7 +39,7 @@ export const config: Config = {
   updateInterval: parseInt(process.env.UPDATE_INTERVAL || '60000', 10),
   liquidityThreshold: parseInt(process.env.LIQUIDITY_THRESHOLD || '10000', 10),
   raydiumApiUrl: process.env.RAYDIUM_API_URL || 'https://api-v3.raydium.io/pools/info/list',
-  orcaApiUrl: process.env.ORCA_API_URL || 'https://api.mainnet.orca.so/v1/whirlpool/list',
+  orcaApiUrl: process.env.ORCA_API_URL || 'https://api.orca.so/v2/solana/pools',
   maxRetryAttempts: parseInt(process.env.MAX_RETRY_ATTEMPTS || '3', 10),
   retryDelay: parseInt(process.env.RETRY_DELAY || '1000', 10),
   logLevel: process.env.LOG_LEVEL || 'info',

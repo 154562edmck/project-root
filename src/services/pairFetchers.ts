@@ -84,61 +84,137 @@ async function fetchRaydiumPairs(): Promise<PairInfo[]> {
 
 // Orca 获取函数
 async function fetchOrcaPairs(): Promise<PairInfo[]> {
-  const response = await retry(() => axios.get(config.orcaApiUrl));
+  let allPairs: PairInfo[] = [];
+  let cursor: string | null = null;
+  let page = 1;
+  const maxPages = 20; // 设置最大页数限制
+  const seenPoolAddresses = new Set<string>();
+  
+  logger.info('开始获取 Orca 交易对数据...');
 
-  if (!validateOrcaApiResponse(response.data)) {
-    throw new Error('Orca API 响应结构无效');
+  while (page <= maxPages) {
+    try {
+      // 构建 API URL，添加分页参数
+      let url = config.orcaApiUrl;
+      const params = new URLSearchParams();
+      if (cursor) {
+        params.append('cursor', cursor);
+      }
+      params.append('size', '1000'); // 尝试每页获取1000条数据
+      
+      // 添加参数到URL
+      if (params.toString()) {
+        url += `?${params.toString()}`;
+      }
+      
+      logger.info(`获取 Orca 交易对数据，第 ${page} 页，请求大小: 1000...`);
+      const response = await retry(() => axios.get(url));
+      
+      // 验证响应格式
+      if (!validateOrcaApiResponse(response.data)) {
+        logger.warn('Orca API 响应格式无效');
+        break;
+      }
+      
+      const pools = response.data.data;
+      if (pools.length === 0) {
+        logger.info('Orca API 返回空数据，分页结束');
+        break;
+      }
+      
+      logger.info(`Orca API 第 ${page} 页返回了 ${pools.length} 个池子，请求大小为1000`);
+      
+      // 统计实际有效的池子数量
+      let validPoolCount = 0;
+      let duplicateCount = 0;
+      
+      // 转换数据为 PairInfo 格式
+      const newPairs = pools
+        .filter((pool: any) => {
+          // 过滤已处理的池子
+          if (!pool.address) return false;
+          if (seenPoolAddresses.has(pool.address)) {
+            duplicateCount++;
+            return false;
+          }
+          seenPoolAddresses.add(pool.address);
+          validPoolCount++;
+          return true;
+        })
+        .map((pool: any) => {
+          try {
+            // 提取代币信息
+            const tokenA = pool.tokenA || {};
+            const tokenB = pool.tokenB || {};
+            
+            // 提取价格和交易统计
+            const stats = pool.stats && pool.stats['24h'] ? pool.stats['24h'] : {};
+            
+            return {
+              id: pool.address,
+              dex: 'Orca',
+              type: 'Whirlpool',
+              tokenA: {
+                symbol: tokenA.symbol || 'Unknown',
+                address: tokenA.address || tokenA.mint || '',
+              },
+              tokenB: {
+                symbol: tokenB.symbol || 'Unknown',
+                address: tokenB.address || tokenB.mint || '',
+              },
+              poolAddress: pool.address,
+              price: parseFloat(pool.price) || 0,
+              liquidity: parseFloat(pool.liquidity) || 0,
+              volume24h: parseFloat(stats.volume) || 0,
+              fee24h: parseFloat(stats.fees) || 0,
+              lastUpdated: new Date(),
+              tickSpacing: pool.tickSpacing || 0,
+              lpFeeRate: (pool.feeRate || 0) / 1_000_000, // 转换为小数
+              protocolFeeRate: (pool.protocolFeeRate || 0) / 1_000_000,
+              apr24h: 0, // 可根据需要计算
+            };
+          } catch (error) {
+            logger.error(`处理 Orca 池子数据出错: ${error}`);
+            return null;
+          }
+        })
+        .filter((pair: any): pair is PairInfo => 
+          pair !== null && 
+          validatePairInfo(pair) && 
+          pair.liquidity >= config.liquidityThreshold
+        );
+      
+      allPairs = allPairs.concat(newPairs);
+      logger.info(`第 ${page} 页获取了 ${newPairs.length} 个有效 Orca 交易对，已去重。有效池子: ${validPoolCount}，重复池子: ${duplicateCount}`);
+      
+      // 如果已经获取了足够多的交易对，可以提前结束
+      if (allPairs.length >= 1000) {
+        logger.info(`已获取${allPairs.length}个交易对，达到目标数量，停止请求`);
+        break;
+      }
+      
+      // 如果这一页没有新的有效池子，考虑提前结束
+      if (validPoolCount === 0) {
+        logger.info('当前页面没有新的有效池子，提前结束分页');
+        break;
+      }
+      
+      // 检查是否有下一页
+      cursor = response.data.meta?.cursor?.next;
+      if (!cursor) {
+        logger.info('Orca API 分页结束，没有下一页');
+        break;
+      }
+      
+      page++;
+    } catch (error) {
+      logger.error(`获取 Orca 第 ${page} 页数据出错: ${error}`);
+      break;
+    }
   }
 
-  const whirlpools: any[] = response.data.whirlpools;
-
-  return whirlpools
-    .filter((pool) => pool.tvl > 0)
-    .map((pool): PairInfo | null => {
-      try {
-        if (
-          !pool.address ||
-          !pool.tokenA ||
-          !pool.tokenB ||
-          !pool.tvl ||
-          pool.price === undefined
-        ) {
-          logger.warn(`Orca 交易对数据不完整: ${JSON.stringify(pool)}`);
-          return null;
-        }
-
-        return {
-          id: pool.address,
-          dex: 'Orca',
-          type: 'Whirlpool',
-          tokenA: {
-            symbol: pool.tokenA.symbol || 'Unknown',
-            address: pool.tokenA.mint || 'Unknown',
-          },
-          tokenB: {
-            symbol: pool.tokenB.symbol || 'Unknown',
-            address: pool.tokenB.mint || 'Unknown',
-          },
-          poolAddress: pool.address,
-          price: pool.price,
-          liquidity: pool.tvl,
-          volume24h: pool.volume?.day || 0,
-          fee24h: (pool.volume?.day || 0) * ((pool.lpFeeRate || 0) + (pool.protocolFeeRate || 0)),
-          lastUpdated: new Date(),
-          tickSpacing: pool.tickSpacing || 0,
-          lpFeeRate: pool.lpFeeRate || 0,
-          protocolFeeRate: pool.protocolFeeRate || 0,
-          apr24h: pool.feeApr?.day || 0,
-        };
-      } catch (error) {
-        logger.error(`处理 Orca 交易对时出错: ${error}`);
-        return null;
-      }
-    })
-    .filter(
-      (pair): pair is PairInfo =>
-        pair !== null && validatePairInfo(pair) && pair.liquidity >= config.liquidityThreshold
-    );
+  logger.info(`总共获取了 ${allPairs.length} 个 Orca 交易对`);
+  return allPairs;
 }
 
 // 创建 DEX 对象

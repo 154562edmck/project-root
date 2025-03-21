@@ -29,14 +29,8 @@ export function validateOrcaApiResponse(data: any): boolean {
   return (
     typeof data === 'object' &&
     data !== null &&
-    Array.isArray(data.whirlpools) &&
-    data.whirlpools.every(
-      (pool: any) =>
-        typeof pool === 'object' &&
-        pool !== null &&
-        typeof pool.address === 'string' &&
-        typeof pool.tokenA === 'object' &&
-        typeof pool.tokenB === 'object'
-    )
+    Array.isArray(data.data) &&
+    data.meta &&
+    typeof data.meta.cursor === 'object'
   );
 }
