@@ -25,60 +25,92 @@ const orcaLimiter = new RateLimiter(
 
 // Raydium 获取函数
 async function fetchRaydiumPairs(): Promise<PairInfo[]> {
-  const pageSize = 1000;
-  let page = 1;
-  const maxPages = 100;
   let allPairs: PairInfo[] = [];
-  const seenIds = new Set<string>();
-
+  let page = 1;
+  const maxPages = 100; // 增加最大页数，避免无限循环但允许获取更多池子
+  const seenPoolAddresses = new Set<string>();
+  let total = 0;
+  
+  logger.info('开始获取 Raydium 交易对数据...');
+  
   while (page <= maxPages) {
-    logger.info(`正在获取 Raydium 交易对数据，第 ${page} 页...`);
-    const data = await fetchRaydiumPage(page, pageSize);
-
-    if (data && data.data && Array.isArray(data.data.data)) {
-      const newPairs = data.data.data
-        .map((pool: any): PairInfo => ({
-          id: pool.id,
-          dex: 'Raydium',
-          type: pool.type,
-          tokenA: {
-            symbol: pool.mintA.symbol,
-            address: pool.mintA.address,
-          },
-          tokenB: {
-            symbol: pool.mintB.symbol,
-            address: pool.mintB.address,
-          },
-          poolAddress: pool.id,
-          price: pool.price,
-          liquidity: pool.tvl,
-          volume24h: pool.day.volume,
-          fee24h: pool.day.volumeFee,
-          lastUpdated: new Date(),
-          lpFeeRate: pool.feeRate,
-          apr24h: pool.day.apr,
-        }))
-        .filter(
-          (pair: PairInfo) =>
-            validatePairInfo(pair) &&
-            pair.liquidity >= config.liquidityThreshold &&
-            !seenIds.has(pair.id)
-        );
-
-      newPairs.forEach((pair: PairInfo) => seenIds.add(pair.id));
-      allPairs = allPairs.concat(newPairs);
-
-      if (newPairs.length === 0 || newPairs.length < pageSize) {
+    try {
+      logger.info(`正在获取 Raydium 交易对数据，第 ${page} 页...`);
+      
+      // 修改 API 请求方式，使用与 fetchRaydiumPage 相同的参数格式
+      const response = await retry(() => axios.get(config.raydiumApiUrl, {
+        params: {
+          poolType: 'all',
+          poolSortField: 'liquidity',
+          sortType: 'desc',
+          pageSize: 1000,
+          page: page,
+        },
+      }));
+      
+      if (!validateRaydiumApiResponse(response.data)) {
+        logger.warn('Raydium API 响应格式无效');
         break;
       }
-
+      
+      const pools = response.data.data.data;
+      if (!pools || pools.length === 0) {
+        logger.info('Raydium API 返回空数据，分页结束');
+        break;
+      }
+      
+      // 添加日志，显示API返回的原始数量
+      logger.info(`Raydium API 第 ${page} 页返回了 ${pools.length} 个池子，请求大小为1000`);
+      
+      // 检查分页信息并记录日志
+      const paginationInfo = response.data.data.pagination;
+      if (paginationInfo) {
+        logger.info(`Raydium 分页信息: 当前页 ${paginationInfo.currentPage}，总页数 ${paginationInfo.totalPages}，总记录数 ${paginationInfo.totalItems || '未知'}`);
+      }
+      
+      let validPoolCount = 0;
+      let duplicateCount = 0;
+      
+      const newPairs = pools
+        .filter((pool: any) => {
+          if (!pool.id) return false;
+          if (seenPoolAddresses.has(pool.id)) {
+            duplicateCount++;
+            return false;
+          }
+          seenPoolAddresses.add(pool.id);
+          validPoolCount++;
+          return true;
+        })
+        .map((pool: any) => convertRaydiumPoolData(pool))
+        .filter((pair: any): pair is PairInfo => 
+          pair !== null && 
+          validatePairInfo(pair) && 
+          pair.liquidity >= config.liquidityThreshold
+        );
+      
+      allPairs = allPairs.concat(newPairs);
+      logger.info(`第 ${page} 页获取了 ${newPairs.length} 个有效 Raydium 交易对，已去重。有效池子: ${validPoolCount}，重复池子: ${duplicateCount}`);
+      
+      // 基于有效池子比例判断是否到达最后一页
+      const validPoolRatio = newPairs.length / 1000; // 请求大小为1000
+      logger.info(`Raydium 第 ${page} 页有效池子比例: ${(validPoolRatio * 100).toFixed(2)}%`);
+      
+      if (validPoolRatio < 0.1) { // 有效池子比例小于10%
+        logger.info(`Raydium 当前页有效池子比例低于10%，可能已到达最后一页，停止请求`);
+        break;
+      }
+      
+      total += newPairs.length;
+      
       page++;
-    } else {
-      logger.warn(`从 Raydium API 获取的第 ${page} 页数据结构无效`);
+    } catch (error) {
+      logger.error(`获取 Raydium 第 ${page} 页数据出错: ${error}`);
       break;
     }
   }
-
+  
+  logger.info(`获取到 ${allPairs.length} 个 Raydium 交易对`);
   return allPairs;
 }
 
@@ -87,7 +119,7 @@ async function fetchOrcaPairs(): Promise<PairInfo[]> {
   let allPairs: PairInfo[] = [];
   let cursor: string | null = null;
   let page = 1;
-  const maxPages = 20; // 设置最大页数限制
+  const maxPages = 100; // 设置更大的最大页数限制
   const seenPoolAddresses = new Set<string>();
   
   logger.info('开始获取 Orca 交易对数据...');
@@ -153,7 +185,8 @@ async function fetchOrcaPairs(): Promise<PairInfo[]> {
             return {
               id: pool.address,
               dex: 'Orca',
-              type: 'Whirlpool',
+              type: 'whirlpool', // 所有Orca池子都是whirlpool协议
+              protocolId: 'whirlpoolprogramID', // Orca数据中不含programId，使用固定值标识
               tokenA: {
                 symbol: tokenA.symbol || 'Unknown',
                 address: tokenA.address || tokenA.mint || '',
@@ -187,15 +220,12 @@ async function fetchOrcaPairs(): Promise<PairInfo[]> {
       allPairs = allPairs.concat(newPairs);
       logger.info(`第 ${page} 页获取了 ${newPairs.length} 个有效 Orca 交易对，已去重。有效池子: ${validPoolCount}，重复池子: ${duplicateCount}`);
       
-      // 如果已经获取了足够多的交易对，可以提前结束
-      if (allPairs.length >= 1000) {
-        logger.info(`已获取${allPairs.length}个交易对，达到目标数量，停止请求`);
-        break;
-      }
+      // 基于有效池子比例判断是否到达最后一页
+      const validPoolRatio = newPairs.length / pools.length; // 使用实际返回的池子数量
+      logger.info(`Orca 第 ${page} 页有效池子比例: ${(validPoolRatio * 100).toFixed(2)}%`);
       
-      // 如果这一页没有新的有效池子，考虑提前结束
-      if (validPoolCount === 0) {
-        logger.info('当前页面没有新的有效池子，提前结束分页');
+      if (validPoolRatio < 0.1 && pools.length > 0) { // 有效池子比例小于10%且有返回数据
+        logger.info(`Orca 当前页有效池子比例低于10%，可能已到达最后一页，停止请求`);
         break;
       }
       
@@ -248,4 +278,52 @@ async function fetchRaydiumPage(page: number, pageSize: number): Promise<any> {
     }
     return response.data;
   });
+}
+
+// Raydium 转换函数
+function convertRaydiumPoolData(poolData: any): PairInfo | null {
+  try {
+    if (!poolData.id || !poolData.price || !poolData.tvl) {
+      return null;
+    }
+    
+    // 根据programId确定协议类型
+    let protocolType = 'unknown';
+    const programId = poolData.programId;
+    
+    if (programId === 'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK') {
+      protocolType = 'clmm';
+    } else if (programId === '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8') {
+      protocolType = 'amm';
+    } else if (programId === 'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C') {
+      protocolType = 'cpmm';
+    }
+    
+    return {
+      id: poolData.id,
+      dex: 'Raydium',
+      type: protocolType,
+      protocolId: programId,
+      tokenA: {
+        symbol: poolData.mintA?.symbol || 'Unknown',
+        address: poolData.mintA?.address || '',
+      },
+      tokenB: {
+        symbol: poolData.mintB?.symbol || 'Unknown',
+        address: poolData.mintB?.address || '',
+      },
+      poolAddress: poolData.id,
+      price: poolData.price,
+      liquidity: poolData.tvl,
+      volume24h: poolData.day?.volume || 0,
+      fee24h: poolData.day?.volumeFee || 0,
+      lastUpdated: new Date(),
+      apr24h: poolData.day?.apr || 0,
+      lpFeeRate: poolData.feeRate || 0,
+      protocolFeeRate: poolData.config?.protocolFeeRate ? poolData.config.protocolFeeRate / 1000000 : 0,
+    };
+  } catch (error) {
+    logger.error(`转换 Raydium 池子数据出错: ${error}`);
+    return null;
+  }
 }

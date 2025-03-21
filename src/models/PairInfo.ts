@@ -7,6 +7,7 @@ export interface PairInfo {
   id: string;
   dex: string;
   type: string;
+  protocolId?: string;
   tokenA: TokenInfo;
   tokenB: TokenInfo;
   poolAddress: string;

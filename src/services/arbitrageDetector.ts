@@ -22,6 +22,10 @@ export class ArbitrageDetector {
   private static readonly MAX_SEARCH_TIME = 55000; // 55秒
   private static readonly MIN_PROFIT_THRESHOLD = 1.5; // 最小套利收益率(1.5%)
 
+  constructor() {
+    // 初始化
+  }
+
   // 修改检测方法，添加筛选条件
   static detectArbitrage(pairs: PairInfo[]): { 
     twoStepCount: number; 
@@ -207,21 +211,45 @@ export class ArbitrageDetector {
   
     let logContent = `套利机会 - ${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}\n\n`;
   
-    opportunities.forEach((opp, index) => {
-      logContent += `机会 #${index + 1} (${opp.type === 'Triangular' ? '三角套利' : '两步套利'}):\n`;
-      opp.path.forEach((pair, i) => {
-        logContent += `  步骤 ${i + 1}: ${pair.dex} ${pair.type}\n`;
-        logContent += `    ${pair.tokenA.symbol}(${pair.tokenA.address}) -> ${pair.tokenB.symbol}(${pair.tokenB.address})\n`;
-        logContent += `    交易池: ${pair.poolAddress}\n`;
-        logContent += `    价格: ${pair.price} (1 ${pair.tokenA.symbol} = ${pair.price} ${pair.tokenB.symbol})\n`;
-        logContent += `    流动性: ${pair.liquidity.toFixed(2)}, 24小时交易量: ${pair.volume24h.toFixed(2)}\n`;
-      });
-      logContent += `  套利率: ${(opp.priceDiffPercentage / 100 + 1).toFixed(4)}\n`;
-      logContent += `  价差百分比: ${opp.priceDiffPercentage.toFixed(2)}%\n\n`;
+    let counter = 1; // 在局部创建一个计数器
+    opportunities.forEach((opp) => {
+      logContent += ArbitrageDetector.formatArbitrageInfo(opp, counter++, opp.type === 'Triangular');
+      logContent += '\n';
     });
   
     fs.writeFileSync(logFile, logContent);
     
     logger.info(`已记录 ${opportunities.length} 个套利机会到 ${filename}`);
+  }
+
+  // 输出套利机会信息
+  private static formatArbitrageInfo(
+    opportunity: ArbitrageOpportunity, 
+    counter: number,
+    isTriangular: boolean = false
+  ): string {
+    const paths = opportunity.path;
+    const opportunityType = isTriangular ? '三角套利' : '两步套利';
+    
+    let output = `机会 #${counter} (${opportunityType}):\n`;
+    
+    for (let i = 0; i < paths.length; i++) {
+      const path = paths[i];
+      const tokenA = path.tokenA;
+      const tokenB = path.tokenB;
+      const protocol = path.type; // 使用类型字段
+      const dex = path.dex;       // 使用DEX信息
+      
+      output += `  步骤 ${i + 1}: ${dex} ${protocol}\n`;
+      output += `    ${tokenA.symbol}(${tokenA.address}) -> ${tokenB.symbol}(${tokenB.address})\n`;
+      output += `    交易池: ${path.poolAddress}\n`;
+      output += `    价格: ${path.price} (1 ${tokenA.symbol} = ${path.price} ${tokenB.symbol})\n`;
+      output += `    流动性: ${path.liquidity.toFixed(2)}, 24小时交易量: ${path.volume24h.toFixed(2)}\n`;
+    }
+    
+    output += `  套利率: ${((opportunity.priceDiffPercentage / 100) + 1).toFixed(4)}\n`;
+    output += `  价差百分比: ${opportunity.priceDiffPercentage.toFixed(2)}%\n`;
+    
+    return output;
   }
 }

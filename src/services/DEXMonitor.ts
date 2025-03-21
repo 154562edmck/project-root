@@ -12,6 +12,7 @@ export class DEXMonitor extends EventEmitter {
   private dataManager: DatabaseManager;
   private interval: NodeJS.Timeout | null = null;
   private monitor: Monitor;
+  private allPairs: PairInfo[] = [];
 
   constructor(
     private dbPath: string,
@@ -130,6 +131,8 @@ export class DEXMonitor extends EventEmitter {
       logger.info('套利机会详情已记录到日志文件中');
 
       logger.info('完成更新交易对和套利检测');
+
+      this.allPairs = allPairs;
     } catch (error) {
       logger.error('更新交易对时出错:', error);
       this.emit('error', error);
@@ -156,5 +159,28 @@ export class DEXMonitor extends EventEmitter {
 
   getPairs(): PairInfo[] {
     return this.dataManager.getAllPairs();
+  }
+
+  // 获取所有交易对
+  getAllPairs(): PairInfo[] {
+    return this.allPairs;
+  }
+
+  // 按协议类型获取交易对
+  getPoolsByProtocol(protocolType: string): PairInfo[] {
+    return this.allPairs.filter(pair => pair.type.toLowerCase() === protocolType.toLowerCase());
+  }
+
+  // 按DEX获取交易对
+  getPoolsByDex(dex: string): PairInfo[] {
+    return this.allPairs.filter(pair => pair.dex.toLowerCase() === dex.toLowerCase());
+  }
+
+  // 按DEX和协议类型获取交易对 
+  getPoolsByDexAndProtocol(dex: string, protocolType: string): PairInfo[] {
+    return this.allPairs.filter(
+      pair => pair.dex.toLowerCase() === dex.toLowerCase() && 
+              pair.type.toLowerCase() === protocolType.toLowerCase()
+    );
   }
 }
