@@ -27,9 +27,8 @@ const orcaLimiter = new RateLimiter(
 async function fetchRaydiumPairs(): Promise<PairInfo[]> {
   let allPairs: PairInfo[] = [];
   let page = 1;
-  const maxPages = 100; // 增加最大页数，避免无限循环但允许获取更多池子
+  const maxPages = 100; // 最大页数限制
   const seenPoolAddresses = new Set<string>();
-  let total = 0;
   
   logger.info('开始获取 Raydium 交易对数据...');
   
@@ -37,16 +36,23 @@ async function fetchRaydiumPairs(): Promise<PairInfo[]> {
     try {
       logger.info(`正在获取 Raydium 交易对数据，第 ${page} 页...`);
       
-      // 修改 API 请求方式，使用与 fetchRaydiumPage 相同的参数格式
-      const response = await retry(() => axios.get(config.raydiumApiUrl, {
-        params: {
-          poolType: 'all',
-          poolSortField: 'liquidity',
-          sortType: 'desc',
-          pageSize: 1000,
-          page: page,
-        },
-      }));
+      // 使用速率限制器控制请求频率
+      await raydiumLimiter.waitForToken();
+      
+      // 构建API请求参数
+      const params = new URLSearchParams({
+        poolType: "all",
+        poolSortField: "volume24h",
+        sortType: "desc",
+        pageSize: "1000",
+        page: page + "",
+      });
+
+      // API请求URL
+      const url = `https://api-v3.raydium.io/pools/info/list?${params.toString()}`;
+      
+      // 发送API请求，按流动性降序排序
+      const response = await retry(() => axios.get(url));
       
       if (!validateRaydiumApiResponse(response.data)) {
         logger.warn('Raydium API 响应格式无效');
@@ -59,8 +65,23 @@ async function fetchRaydiumPairs(): Promise<PairInfo[]> {
         break;
       }
       
-      // 添加日志，显示API返回的原始数量
       logger.info(`Raydium API 第 ${page} 页返回了 ${pools.length} 个池子，请求大小为1000`);
+      
+      // 检查该页最后一个池子的流动性，如果低于阈值则可以停止后续请求
+      if (pools.length > 0) {
+        // 删除流动性检查，因为现在API是按交易量排序的
+        
+        // 检查最后一个池子的24小时交易量，如果低于阈值则停止请求
+        const lastPool = pools[pools.length - 1];
+        const lastPoolVolume = parseFloat(lastPool.day?.volume || '0');
+        logger.info(`Raydium 第 ${page} 页最后一个池子24小时交易量: ${lastPoolVolume}`);
+        
+        if (lastPoolVolume < 1000) { // 套利检测需要交易量≥1000
+          logger.info(`Raydium 第 ${page} 页最后一个池子24小时交易量(${lastPoolVolume})低于阈值(1000)，后续页面可以停止请求`);
+          // 仍然处理当前页面，但后续页面不再获取
+          page = maxPages;
+        }
+      }
       
       // 检查分页信息并记录日志
       const paginationInfo = response.data.data.pagination;
@@ -85,8 +106,8 @@ async function fetchRaydiumPairs(): Promise<PairInfo[]> {
         .map((pool: any) => convertRaydiumPoolData(pool))
         .filter((pair: any): pair is PairInfo => 
           pair !== null && 
-          validatePairInfo(pair) && 
-          pair.liquidity >= config.liquidityThreshold
+          validatePairInfo(pair)
+          // 移除流动性阈值检查
         );
       
       allPairs = allPairs.concat(newPairs);
@@ -101,9 +122,9 @@ async function fetchRaydiumPairs(): Promise<PairInfo[]> {
         break;
       }
       
-      total += newPairs.length;
-      
+      // 继续下一页
       page++;
+      
     } catch (error) {
       logger.error(`获取 Raydium 第 ${page} 页数据出错: ${error}`);
       break;
@@ -267,7 +288,7 @@ async function fetchRaydiumPage(page: number, pageSize: number): Promise<any> {
     const response = await axios.get(config.raydiumApiUrl, {
       params: {
         poolType: 'all',
-        poolSortField: 'liquidity',
+        poolSortField: 'volume',
         sortType: 'desc',
         pageSize: pageSize,
         page: page,
