@@ -76,8 +76,10 @@ async function fetchRaydiumPairs(): Promise<PairInfo[]> {
         const lastPoolVolume = parseFloat(lastPool.day?.volume || '0');
         logger.info(`Raydium 第 ${page} 页最后一个池子24小时交易量: ${lastPoolVolume}`);
         
-        if (lastPoolVolume < 1000) { // 套利检测需要交易量≥1000
-          logger.info(`Raydium 第 ${page} 页最后一个池子24小时交易量(${lastPoolVolume})低于阈值(1000)，后续页面可以停止请求`);
+        // 使用环境变量中的MIN_VOLUME而非硬编码值
+        const volumeThreshold = parseInt(process.env.MIN_VOLUME || '1000', 10);
+        if (lastPoolVolume < volumeThreshold) { // 使用环境变量定义的交易量阈值
+          logger.info(`Raydium 第 ${page} 页最后一个池子24小时交易量(${lastPoolVolume})低于阈值(${volumeThreshold})，后续页面可以停止请求`);
           // 仍然处理当前页面，但后续页面不再获取
           page = maxPages;
         }
@@ -107,7 +109,6 @@ async function fetchRaydiumPairs(): Promise<PairInfo[]> {
         .filter((pair: any): pair is PairInfo => 
           pair !== null && 
           validatePairInfo(pair)
-          // 移除流动性阈值检查
         );
       
       allPairs = allPairs.concat(newPairs);
@@ -117,8 +118,10 @@ async function fetchRaydiumPairs(): Promise<PairInfo[]> {
       const validPoolRatio = newPairs.length / 1000; // 请求大小为1000
       logger.info(`Raydium 第 ${page} 页有效池子比例: ${(validPoolRatio * 100).toFixed(2)}%`);
       
-      if (validPoolRatio < 0.1) { // 有效池子比例小于10%
-        logger.info(`Raydium 当前页有效池子比例低于10%，可能已到达最后一页，停止请求`);
+      // 使用环境变量中的配置，默认为10%
+      const validPoolRatioThreshold = parseFloat(process.env.VALID_POOL_RATIO_THRESHOLD || '0.1');
+      if (validPoolRatio < validPoolRatioThreshold) { // 有效池子比例小于阈值
+        logger.info(`Raydium 当前页有效池子比例低于${validPoolRatioThreshold * 100}%，可能已到达最后一页，停止请求`);
         break;
       }
       
@@ -203,6 +206,9 @@ async function fetchOrcaPairs(): Promise<PairInfo[]> {
             // 提取价格和交易统计
             const stats = pool.stats && pool.stats['24h'] ? pool.stats['24h'] : {};
             
+            // 使用tvlUsdc作为流动性指标，而非虚拟流动性
+            const liquidityValue = parseFloat(pool.tvlUsdc) || 0; 
+            
             return {
               id: pool.address,
               dex: 'Orca',
@@ -218,7 +224,7 @@ async function fetchOrcaPairs(): Promise<PairInfo[]> {
               },
               poolAddress: pool.address,
               price: parseFloat(pool.price) || 0,
-              liquidity: parseFloat(pool.liquidity) || 0,
+              liquidity: liquidityValue,
               volume24h: parseFloat(stats.volume) || 0,
               fee24h: parseFloat(stats.fees) || 0,
               lastUpdated: new Date(),
@@ -234,8 +240,7 @@ async function fetchOrcaPairs(): Promise<PairInfo[]> {
         })
         .filter((pair: any): pair is PairInfo => 
           pair !== null && 
-          validatePairInfo(pair) && 
-          pair.liquidity >= config.liquidityThreshold
+          validatePairInfo(pair)
         );
       
       allPairs = allPairs.concat(newPairs);
@@ -245,8 +250,10 @@ async function fetchOrcaPairs(): Promise<PairInfo[]> {
       const validPoolRatio = newPairs.length / pools.length; // 使用实际返回的池子数量
       logger.info(`Orca 第 ${page} 页有效池子比例: ${(validPoolRatio * 100).toFixed(2)}%`);
       
-      if (validPoolRatio < 0.1 && pools.length > 0) { // 有效池子比例小于10%且有返回数据
-        logger.info(`Orca 当前页有效池子比例低于10%，可能已到达最后一页，停止请求`);
+      // 使用环境变量中的配置，默认为10%
+      const validPoolRatioThreshold = parseFloat(process.env.VALID_POOL_RATIO_THRESHOLD || '0.1');
+      if (validPoolRatio < validPoolRatioThreshold && pools.length > 0) { // 有效池子比例小于阈值且有返回数据
+        logger.info(`Orca 当前页有效池子比例低于${validPoolRatioThreshold * 100}%，可能已到达最后一页，停止请求`);
         break;
       }
       
@@ -320,6 +327,10 @@ function convertRaydiumPoolData(poolData: any): PairInfo | null {
       protocolType = 'cpmm';
     }
     
+    // 获取正确的流动性值
+    // 对于所有类型，都使用tvl作为流动性衡量标准
+    const liquidityValue = poolData.tvl;
+    
     return {
       id: poolData.id,
       dex: 'Raydium',
@@ -335,13 +346,16 @@ function convertRaydiumPoolData(poolData: any): PairInfo | null {
       },
       poolAddress: poolData.id,
       price: poolData.price,
-      liquidity: poolData.tvl,
+      liquidity: liquidityValue,
       volume24h: poolData.day?.volume || 0,
       fee24h: poolData.day?.volumeFee || 0,
       lastUpdated: new Date(),
       apr24h: poolData.day?.apr || 0,
       lpFeeRate: poolData.feeRate || 0,
       protocolFeeRate: poolData.config?.protocolFeeRate ? poolData.config.protocolFeeRate / 1000000 : 0,
+      // 保存token储备量信息
+      mintAmountA: poolData.mintAmountA || 0,
+      mintAmountB: poolData.mintAmountB || 0,
     };
   } catch (error) {
     logger.error(`转换 Raydium 池子数据出错: ${error}`);
